@@ -79,11 +79,11 @@ jobs:
           mkdir -p "$STAGE_DIR"
 
           cp -r apps core themes "$STAGE_DIR/"
-          cp main.py VERSION requirements.txt requirements.lock.txt LICENSE alwaysdata_start.sh DEPLOY_ALWAYSDATA.md "$STAGE_DIR/"
+          cp main.py VERSION requirements.txt requirements.lock.txt LICENSE alwaysdata_start.sh install_vps.sh DEPLOY_ALWAYSDATA.md "$STAGE_DIR/"
 
           # Normalize line endings and permissions for Linux
-          sed -i 's/\r$//' "$STAGE_DIR/alwaysdata_start.sh"
-          chmod +x "$STAGE_DIR/alwaysdata_start.sh"
+          sed -i 's/\r$//' "$STAGE_DIR/alwaysdata_start.sh" "$STAGE_DIR/install_vps.sh"
+          chmod +x "$STAGE_DIR/alwaysdata_start.sh" "$STAGE_DIR/install_vps.sh"
 
           # Remove any python cache files if present
           find "$STAGE_DIR" -name "__pycache__" -type d -exec rm -rf {} +

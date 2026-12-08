@@ -57,3 +57,36 @@ pip install --no-cache-dir -r requirements.txt
   - 存储引擎选择：`webdav`
   - WebDAV URL：`https://webdav.pcloud.com`（欧洲区为 `https://ewebdav.pcloud.com`）
   - 填写 pCloud 账号密码即可。
+
+---
+
+## 5. VPS 一键部署（无需 Docker）
+
+适用于 Debian / Ubuntu / CentOS / Rocky Linux 等常见 Linux VPS，脚本会自动下载最新预编译 Release 包、创建 Python 虚拟环境并配置 `systemd` 后台常驻服务：
+
+```bash
+# 默认端口 12345 安装或升级（升级保留 /opt/filecodebox/data 数据）
+curl -fsSL https://raw.githubusercontent.com/zaofengyue/FileCodeBox/main/install_vps.sh | sudo bash
+
+# 自定义端口（例如 8080）
+curl -fsSL https://raw.githubusercontent.com/zaofengyue/FileCodeBox/main/install_vps.sh | sudo PORT=8080 bash
+
+# 卸载服务（保留 data/ 目录防误删）
+curl -fsSL https://raw.githubusercontent.com/zaofengyue/FileCodeBox/main/install_vps.sh | sudo bash -s -- uninstall
+```
+
+---
+
+## 6. Docker 镜像部署（GHCR 自动构建）
+
+每次推送 `main` 分支或 `v*` 标签，GitHub Actions 会自动构建 `linux/amd64` 和 `linux/arm64` 双架构镜像并推送到 GHCR：
+
+```bash
+docker run -d --restart unless-stopped \
+  -p 12345:12345 \
+  -v ./data:/app/data \
+  -e APP_ENV=production \
+  -e LOG_LEVEL=warning \
+  --name filecodebox \
+  ghcr.io/zaofengyue/filecodebox:latest
+```
