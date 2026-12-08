@@ -13,6 +13,10 @@ export MALLOC_TRIM_THRESHOLD_="${MALLOC_TRIM_THRESHOLD_:-65536}"
 BIND_HOST="${IP:-${HOST:-0.0.0.0}}"
 BIND_PORT="${PORT:-12345}"
 
+# Only trust loopback and private/internal proxy networks by default to prevent
+# external clients from spoofing X-Forwarded-For to bypass IP rate limits.
+DEFAULT_TRUSTED_PROXIES="127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,::1/128,fc00::/7,fe80::/10"
+
 # Prefer local virtualenv if present
 if [ -x "$APP_DIR/.venv/bin/uvicorn" ]; then
   UVICORN_BIN="$APP_DIR/.venv/bin/uvicorn"
@@ -28,4 +32,4 @@ exec "$UVICORN_BIN" main:app \
   --no-access-log \
   --timeout-keep-alive 5 \
   --proxy-headers \
-  --forwarded-allow-ips "${FORWARDED_ALLOW_IPS:-*}"
+  --forwarded-allow-ips "${FORWARDED_ALLOW_IPS:-$DEFAULT_TRUSTED_PROXIES}"

@@ -4,14 +4,13 @@ set -euo pipefail
 # FileCodeBox VPS 一键安装/升级/卸载脚本（无需 Docker，基于 systemd + Python venv）
 # 用法：
 #   安装或升级：curl -fsSL https://raw.githubusercontent.com/zaofengyue/FileCodeBox/main/install_vps.sh | sudo bash
-#   指定端口：  curl -fsSL https://raw.githubusercontent.com/zaofengyue/FileCodeBox/main/install_vps.sh | sudo PORT=8080 bash
+#   指定端口：  curl -fsSL https://raw.githubusercontent.com/zaofengyue/FileCodeBox/main/install_vps.sh | sudo env PORT=8080 bash
 #   卸载：      curl -fsSL https://raw.githubusercontent.com/zaofengyue/FileCodeBox/main/install_vps.sh | sudo bash -s -- uninstall
 
 REPO="${REPO:-zaofengyue/FileCodeBox}"
 INSTALL_DIR="${INSTALL_DIR:-/opt/filecodebox}"
 SERVICE_NAME="${SERVICE_NAME:-filecodebox}"
-HOST="${HOST:-0.0.0.0}"
-PORT="${PORT:-12345}"
+SERVICE_FILE="/etc/systemd/system/${SERVICE_NAME}.service"
 TAG="${TAG:-}"
 ACTION="${1:-install}"
 
@@ -32,11 +31,32 @@ if [ "$ACTION" = "uninstall" ]; then
   info "正在停止并卸载 ${SERVICE_NAME}..."
   systemctl stop "$SERVICE_NAME" 2>/dev/null || true
   systemctl disable "$SERVICE_NAME" 2>/dev/null || true
-  rm -f "/etc/systemd/system/${SERVICE_NAME}.service"
+  rm -f "$SERVICE_FILE"
   systemctl daemon-reload
   warn "程序目录 ${INSTALL_DIR}（含 data/ 数据库与文件）已保留，如需彻底删除请手动执行：rm -rf ${INSTALL_DIR}"
   info "卸载完成。"
   exit 0
+fi
+
+# 升级时若未显式传入 HOST / PORT / FORWARDED_ALLOW_IPS，优先继承已有 systemd 服务配置
+read_existing_env() {
+  local key="$1"
+  if [ -f "$SERVICE_FILE" ]; then
+    sed -n "s/^Environment=\"${key}=\(.*\)\"$/\1/p" "$SERVICE_FILE" | head -n1
+  fi
+}
+
+if [ -z "${HOST+x}" ]; then
+  EXISTING_HOST="$(read_existing_env HOST)"
+  HOST="${EXISTING_HOST:-0.0.0.0}"
+fi
+if [ -z "${PORT+x}" ]; then
+  EXISTING_PORT="$(read_existing_env PORT)"
+  PORT="${EXISTING_PORT:-12345}"
+fi
+if [ -z "${FORWARDED_ALLOW_IPS+x}" ]; then
+  EXISTING_FWD="$(read_existing_env FORWARDED_ALLOW_IPS)"
+  FORWARDED_ALLOW_IPS="${EXISTING_FWD:-127.0.0.1,::1}"
 fi
 
 install_sys_deps() {
@@ -51,8 +71,23 @@ install_sys_deps() {
     info "检测到 CentOS/YUM，安装基础依赖..."
     yum install -y -q curl tar python3 python3-pip ca-certificates
   else
-    warn "未识别的包管理器，请确保已安装 curl、tar、python3 和 venv 模块"
+    warn "未识别的包管理器，请确保已安装 curl、tar、python3 (>=3.10) 和 venv 模块"
   fi
+}
+
+select_python_bin() {
+  local candidate
+  for candidate in "${PYTHON_BIN:-}" python3.13 python3.12 python3.11 python3.10 python3; do
+    [ -n "$candidate" ] || continue
+    if command -v "$candidate" >/dev/null 2>&1; then
+      if "$candidate" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null; then
+        PYTHON_CMD="$(command -v "$candidate")"
+        info "使用 Python 解释器: ${PYTHON_CMD} ($("$PYTHON_CMD" --version 2>&1))"
+        return 0
+      fi
+    fi
+  done
+  error "未找到 Python >= 3.10（当前系统版本过低），请先安装 Python 3.10–3.13 后通过 PYTHON_BIN=/path/to/python3 重试"
 }
 
 resolve_download_url() {
@@ -72,6 +107,7 @@ resolve_download_url() {
 }
 
 install_sys_deps
+select_python_bin
 resolve_download_url
 
 mkdir -p "$INSTALL_DIR"
@@ -87,19 +123,21 @@ if systemctl is-active --quiet "$SERVICE_NAME" 2>/dev/null; then
   systemctl stop "$SERVICE_NAME"
 fi
 
-info "正在解压到 ${INSTALL_DIR}（保留已有 data/ 目录）..."
+info "正在清理旧版程序与前端静态文件（保留 data/ 与 .venv/）..."
+rm -rf "${INSTALL_DIR:?}/apps" "${INSTALL_DIR:?}/core" "${INSTALL_DIR:?}/themes"
 tar -xzf "$TMP_ARCHIVE" -C "$INSTALL_DIR"
 chmod +x "$INSTALL_DIR/alwaysdata_start.sh" 2>/dev/null || true
 
 info "正在配置 Python 虚拟环境并安装依赖..."
-if [ ! -d "$INSTALL_DIR/.venv" ]; then
-  python3 -m venv "$INSTALL_DIR/.venv"
+if [ ! -x "$INSTALL_DIR/.venv/bin/python" ] || ! "$INSTALL_DIR/.venv/bin/python" -c 'import sys; raise SystemExit(0 if sys.version_info >= (3, 10) else 1)' 2>/dev/null; then
+  rm -rf "${INSTALL_DIR:?}/.venv"
+  "$PYTHON_CMD" -m venv "$INSTALL_DIR/.venv"
 fi
 "$INSTALL_DIR/.venv/bin/pip" install --no-cache-dir --upgrade pip -q
 "$INSTALL_DIR/.venv/bin/pip" install --no-cache-dir -r "$INSTALL_DIR/requirements.txt"
 
-info "正在写入 systemd 服务 /etc/systemd/system/${SERVICE_NAME}.service..."
-cat > "/etc/systemd/system/${SERVICE_NAME}.service" <<EOF
+info "正在写入 systemd 服务 ${SERVICE_FILE}..."
+cat > "$SERVICE_FILE" <<EOF
 [Unit]
 Description=FileCodeBox (No-Docker Service)
 After=network.target
@@ -113,7 +151,8 @@ Environment="ACCESS_LOG=false"
 Environment="MALLOC_TRIM_THRESHOLD_=65536"
 Environment="HOST=${HOST}"
 Environment="PORT=${PORT}"
-ExecStart=${INSTALL_DIR}/.venv/bin/uvicorn main:app --host ${HOST} --port ${PORT} --workers 1 --log-level warning --no-access-log --timeout-keep-alive 5 --proxy-headers --forwarded-allow-ips 127.0.0.1
+Environment="FORWARDED_ALLOW_IPS=${FORWARDED_ALLOW_IPS}"
+ExecStart=${INSTALL_DIR}/.venv/bin/uvicorn main:app --host ${HOST} --port ${PORT} --workers 1 --log-level warning --no-access-log --timeout-keep-alive 5 --proxy-headers --forwarded-allow-ips "${FORWARDED_ALLOW_IPS}"
 Restart=on-failure
 RestartSec=3
 

@@ -27,7 +27,7 @@ Release 压缩包已内置预编译好的 `themes/2024` 前端文件，**无需�
    chmod +x alwaysdata_start.sh
    ```
 
-2. 创建 Python 虚拟环境并安装依赖（约占 90MB 硬盘）：
+2. 创建 Python 虚拟环境并安装依赖（需 Python >= 3.10，若 `python3 -V` 版本较低可在面板 **Environment → Python** 切换为 3.12）：
    ```bash
    python3 -m venv .venv
    source .venv/bin/activate
@@ -52,8 +52,8 @@ Release 压缩包已内置预编译好的 `themes/2024` 前端文件，**无需�
 # 默认端口 12345 安装或升级
 curl -fsSL https://raw.githubusercontent.com/zaofengyue/FileCodeBox/main/install_vps.sh | sudo bash
 
-# 自定义端口（例如 8080）
-curl -fsSL https://raw.githubusercontent.com/zaofengyue/FileCodeBox/main/install_vps.sh | sudo PORT=8080 bash
+# 自定义端口（例如 8080，后续无参执行升级时会自动保留该端口）
+curl -fsSL https://raw.githubusercontent.com/zaofengyue/FileCodeBox/main/install_vps.sh | sudo env PORT=8080 bash
 
 # 卸载服务（保留 /opt/filecodebox/data 数据防误删）
 curl -fsSL https://raw.githubusercontent.com/zaofengyue/FileCodeBox/main/install_vps.sh | sudo bash -s -- uninstall
