@@ -7,7 +7,7 @@
 基于 [vastsa/FileCodeBox](https://github.com/vastsa/FileCodeBox) 构建的轻量、自托管文件与文本分享工具。无需注册，上传后获得取件码，对方输入即可取件。
 
 本仓库在保留原版全部功能与存储后端（本地、S3/R2、WebDAV、OneDrive、OpenDAL、MCP）的基础上，新增：
-- **Alwaysdata 预编译发布包**：GitHub Actions 自动编译前端 `themes/2024` 并打包 Release，适配 `0.25C / 256MB 内存 / 1GB 硬盘` 免费套餐。
+- **Alwaysdata 预编译发布包**：GitHub Actions 自动编译前端 `themes/2024` 并打包 Release。
 - **VPS 无 Docker 一键脚本**：基于 `Python venv + systemd`，一条命令完成安装、升级与开机自启。
 - **GHCR 双架构 Docker 镜像**：自动构建 `linux/amd64` 与 `linux/arm64` 镜像至 `ghcr.io/zaofengyue/filecodebox`。
 
@@ -103,12 +103,6 @@ docker run -d --restart unless-stopped \
 
 ---
 
-## 自动构建与发布说明
-
-- **预编译 Release 包**（[alwaysdata-release.yml](./.github/workflows/alwaysdata-release.yml)）：推送 `v*` 标签或手动触发 `workflow_dispatch`，自动编译前端并发布 `.tar.gz` 与 `.zip` 到 [Releases](https://github.com/zaofengyue/FileCodeBox/releases)。
-- **Docker 镜像**（[docker-image.yml](./.github/workflows/docker-image.yml)）：推送 `main` 分支或 `v*` 标签，自动构建并推送至 `ghcr.io/zaofengyue/filecodebox`。
-
----
 
 ## 致谢与协议
 
