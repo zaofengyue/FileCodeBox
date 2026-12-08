@@ -1,7 +1,5 @@
 <div align="center">
 
-<img src="./docs/public/logo_small.png" alt="FileCodeBox" width="96" />
-
 # FileCodeBox（Alwaysdata / 无 Docker VPS / GHCR 适配版）
 
 ### 像取快递一样取文件
