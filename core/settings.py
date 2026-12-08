@@ -63,13 +63,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "upload_count": 10,
     "themes_choices": [
         {
-            "name": "2023",
-            "key": "themes/2023",
-            "author": "Lan",
-            "version": "1.0",
-        },
-        {
-            "name": "2024",
+            "name": "2024 紫粉渐变",
             "key": "themes/2024",
             "author": "Lan",
             "version": "1.0",

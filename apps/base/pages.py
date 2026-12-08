@@ -103,6 +103,67 @@ def _asset_cache_control(asset_path: str) -> str:
     return _DEFAULT_ASSET_CACHE
 
 
+_GRADIENT_THEME_STYLE = """<style id="fcb-gradient-theme">
+/* Purple-pink gradient visual theme for FileCodeBox 2024 UI */
+div.min-h-screen.items-center.justify-center.bg-\\[\\#f5f5f7\\] {
+  background: radial-gradient(circle at 18% 20%, rgba(129, 140, 248, 0.22), transparent 45%),
+              radial-gradient(circle at 82% 80%, rgba(244, 114, 182, 0.20), transparent 45%),
+              linear-gradient(135deg, #eef2ff 0%, #f5f3ff 50%, #fdf2f8 100%) !important;
+}
+div.min-h-screen.items-center.justify-center.bg-zinc-950 {
+  background: radial-gradient(circle at 20% 20%, rgba(99, 102, 241, 0.22), transparent 45%),
+              radial-gradient(circle at 80% 80%, rgba(236, 72, 153, 0.18), transparent 45%),
+              #09090b !important;
+}
+div.min-h-screen.items-center.justify-center > div.z-10 > div.rounded-\\[2rem\\] {
+  border-color: rgba(167, 139, 250, 0.28) !important;
+  box-shadow: 0 24px 60px -15px rgba(99, 102, 241, 0.20), 0 8px 24px -8px rgba(236, 72, 153, 0.12) !important;
+}
+div.min-h-screen.items-center.justify-center div.flex-col.items-center.text-center > button.group.relative {
+  border-radius: 9999px !important;
+  background: linear-gradient(135deg, #4f46e5 0%, #9333ea 55%, #ec4899 100%) !important;
+  border: 2px solid rgba(255, 255, 255, 0.75) !important;
+  color: #ffffff !important;
+  box-shadow: 0 10px 25px -5px rgba(147, 51, 234, 0.45) !important;
+}
+div.min-h-screen.items-center.justify-center div.flex-col.items-center.text-center > h1 {
+  background: linear-gradient(90deg, #4f46e5 0%, #7c3aed 52%, #db2777 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent !important;
+  font-weight: 700 !important;
+}
+div.min-h-screen.items-center.justify-center input[autocomplete="one-time-code"] {
+  border-color: rgba(129, 140, 248, 0.35) !important;
+}
+div.min-h-screen.items-center.justify-center input[autocomplete="one-time-code"]:focus {
+  border-color: #7c3aed !important;
+  box-shadow: 0 0 0 3px rgba(124, 58, 237, 0.18) !important;
+}
+div.min-h-screen.items-center.justify-center form button[type="submit"] {
+  background: linear-gradient(90deg, #5b5bf6 0%, #a855f7 52%, #ec4899 100%) !important;
+  color: #ffffff !important;
+  border: none !important;
+  box-shadow: 0 10px 24px -6px rgba(168, 85, 247, 0.48) !important;
+}
+div.min-h-screen.items-center.justify-center form button[type="submit"]:hover:not(:disabled) {
+  filter: brightness(1.07);
+  transform: translateY(-1px);
+}
+div.min-h-screen.items-center.justify-center form button[type="submit"]:disabled {
+  opacity: 0.72 !important;
+}
+div.min-h-screen.items-center.justify-center div.border-t a,
+div.min-h-screen.items-center.justify-center div.border-t button {
+  color: #6366f1 !important;
+}
+div.min-h-screen.items-center.justify-center div.border-t a:hover,
+div.min-h-screen.items-center.justify-center div.border-t button:hover {
+  color: #db2777 !important;
+}
+</style>"""
+
+
 @lru_cache(maxsize=8)
 def _render_index_html(
     template_path: str,
@@ -121,7 +182,7 @@ def _render_index_html(
     config values are part of the key so admin edits are visible immediately
     without any cross-module invalidation hook.
     """
-    return (
+    rendered = (
         Path(template_path)
         .read_text(encoding="utf-8")
         .replace("{{title}}", html.escape(title))
@@ -130,6 +191,9 @@ def _render_index_html(
         .replace("{{opacity}}", html.escape(opacity))
         .replace("{{background}}", html.escape(background))
     )
+    if "</head>" in rendered:
+        rendered = rendered.replace("</head>", f"{_GRADIENT_THEME_STYLE}\n</head>", 1)
+    return rendered
 
 
 @router.get("/assets/{asset_path:path}", include_in_schema=False)
