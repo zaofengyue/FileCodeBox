@@ -69,6 +69,18 @@ jobs:
           cp -r "$THEME_SRC" "${GITHUB_WORKSPACE}/themes/2024"
           ls -la "${GITHUB_WORKSPACE}/themes/2024"
 
+      - name: Build 2023 frontend theme
+        shell: bash
+        run: |
+          mkdir -p /tmp/fcb-build
+          git clone --depth 1 https://github.com/vastsa/FileCodeBoxFronted2023.git /tmp/fcb-build/fronted-2023
+          cd /tmp/fcb-build/fronted-2023
+          npm install --legacy-peer-deps
+          npm run build
+          mkdir -p "${GITHUB_WORKSPACE}/themes"
+          cp -r /tmp/fcb-build/fronted-2023/dist "${GITHUB_WORKSPACE}/themes/2023"
+          ls -la "${GITHUB_WORKSPACE}/themes/2023"
+
       - name: Package Alwaysdata bundle
         shell: bash
         env:
@@ -110,5 +122,5 @@ jobs:
               "dist/filecodebox-alwaysdata-${TAG}.tar.gz" \
               "dist/filecodebox-alwaysdata-${TAG}.zip" \
               --title "FileCodeBox ${TAG} (Alwaysdata 预编译版)" \
-              --notes "精简运行包：仅包含 apps/、core/、themes/2024/、main.py、VERSION、requirements.txt 与 alwaysdata_start.sh（保留完整 R2/S3、WebDAV 与本地存储依赖）。部署说明见仓库 README。"
+              --notes "精简运行包：仅包含 apps/、core/、themes/2023/、themes/2024/、main.py、VERSION、requirements.txt 与 alwaysdata_start.sh（保留完整 R2/S3、WebDAV 与本地存储依赖）。部署说明见仓库 README。"
           fi
