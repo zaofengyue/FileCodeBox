@@ -79,11 +79,11 @@ jobs:
           mkdir -p "$STAGE_DIR"
 
           cp -r apps core themes "$STAGE_DIR/"
-          cp main.py VERSION requirements.txt requirements.lock.txt LICENSE alwaysdata_start.sh install_vps.sh DEPLOY_ALWAYSDATA.md "$STAGE_DIR/"
+          cp main.py VERSION requirements.txt alwaysdata_start.sh "$STAGE_DIR/"
 
           # Normalize line endings and permissions for Linux
-          sed -i 's/\r$//' "$STAGE_DIR/alwaysdata_start.sh" "$STAGE_DIR/install_vps.sh"
-          chmod +x "$STAGE_DIR/alwaysdata_start.sh" "$STAGE_DIR/install_vps.sh"
+          sed -i 's/\r$//' "$STAGE_DIR/alwaysdata_start.sh"
+          chmod +x "$STAGE_DIR/alwaysdata_start.sh"
 
           # Remove any python cache files if present
           find "$STAGE_DIR" -name "__pycache__" -type d -exec rm -rf {} +
@@ -110,5 +110,5 @@ jobs:
               "dist/filecodebox-alwaysdata-${TAG}.tar.gz" \
               "dist/filecodebox-alwaysdata-${TAG}.zip" \
               --title "FileCodeBox ${TAG} (Alwaysdata 预编译版)" \
-              --notes "已包含预编译的 2024 前端主题（themes/2024）与 Alwaysdata 启动脚本（alwaysdata_start.sh），保留完整存储依赖（支持 Cloudflare R2 / S3、pCloud WebDAV、本地存储）。部署说明见包内 DEPLOY_ALWAYSDATA.md。"
+              --notes "精简运行包：仅包含 apps/、core/、themes/2024/、main.py、VERSION、requirements.txt 与 alwaysdata_start.sh（保留完整 R2/S3、WebDAV 与本地存储依赖）。部署说明见仓库 README。"
           fi
