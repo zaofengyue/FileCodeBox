@@ -2,26 +2,77 @@
 
 <img src="./docs/public/logo_small.png" alt="FileCodeBox" width="96" />
 
-# FileCodeBox
+# FileCodeBox（Alwaysdata / 无 Docker VPS / GHCR 适配版）
 
 ### 像取快递一样取文件
 
-一个轻量、现代的自托管文件分享工具。无需注册，上传后获得口令，对方输入即可取件。
+基于 [vastsa/FileCodeBox](https://github.com/vastsa/FileCodeBox) 构建的轻量、自托管文件与文本分享工具。无需注册，上传后获得取件码，对方输入即可取件。
 
-[在线演示](https://share.lanol.cn)　·　[使用文档](https://fcb-docs.aiuo.net/)　·　[English](./readme_en.md)
-
-[![Release](https://img.shields.io/github/v/release/vastsa/FileCodeBox?style=flat-square&color=111111)](https://github.com/vastsa/FileCodeBox/releases/latest)
-[![Docker Pulls](https://img.shields.io/docker/pulls/lanol/filecodebox?style=flat-square&logo=docker&color=111111)](https://hub.docker.com/r/lanol/filecodebox)
-[![Stars](https://img.shields.io/github/stars/vastsa/FileCodeBox?style=flat-square&logo=github&color=111111)](https://github.com/vastsa/FileCodeBox/stargazers)
-[![License](https://img.shields.io/github/license/vastsa/FileCodeBox?style=flat-square&color=111111)](./LICENSE)
-
-<br />
-
-<img src="./.github/images/readme/banner_zh.webp" alt="FileCodeBox" width="100%" />
+本仓库在保留原版全部功能与存储后端（本地、S3/R2、WebDAV、OneDrive、OpenDAL、MCP）的基础上，新增：
+- **Alwaysdata 预编译发布包**：GitHub Actions 自动编译前端 `themes/2024` 并打包 Release，适配 `0.25C / 256MB 内存 / 1GB 硬盘` 免费套餐。
+- **VPS 无 Docker 一键脚本**：基于 `Python venv + systemd`，一条命令完成安装、升级与开机自启。
+- **GHCR 双架构 Docker 镜像**：自动构建 `linux/amd64` 与 `linux/arm64` 镜像至 `ghcr.io/zaofengyue/filecodebox`。
 
 </div>
 
-## 一条命令开始
+---
+
+## 方式一：Alwaysdata 虚拟主机部署（预编译 Release）
+
+Release 压缩包已内置预编译好的 `themes/2024` 前端文件，**无需在 Alwaysdata 上安装 Node.js 或编译前端**。
+
+1. SSH 登录 Alwaysdata，下载最新 Release 并解压：
+   ```bash
+   mkdir -p ~/www/filecodebox && cd ~/www/filecodebox
+   curl -fL "$(curl -fsSL https://api.github.com/repos/zaofengyue/FileCodeBox/releases/latest | grep -oE '"browser_download_url":[[:space:]]*"[^"]+\.tar\.gz"' | head -n1 | cut -d'"' -f4)" -o filecodebox.tar.gz
+   tar -xzf filecodebox.tar.gz && rm -f filecodebox.tar.gz
+   chmod +x alwaysdata_start.sh
+   ```
+
+2. 创建 Python 虚拟环境并安装依赖（约占 90MB 硬盘）：
+   ```bash
+   python3 -m venv .venv
+   source .venv/bin/activate
+   pip install --no-cache-dir --upgrade pip
+   pip install --no-cache-dir -r requirements.txt
+   ```
+
+3. 在 Alwaysdata 管理面板 → **Web → Sites** 中配置站点：
+   - **Type**：选择 `User program`
+   - **Command**：`/home/<你的用户名>/www/filecodebox/alwaysdata_start.sh`
+   - **Working directory**：`/home/<你的用户名>/www/filecodebox`
+
+4. 保存重启后，访问域名进入 `/setup` 完成管理员初始化。
+
+---
+
+## 方式二：VPS 一键部署（无需 Docker）
+
+适用于 Debian / Ubuntu / CentOS / Rocky Linux 等常见 Linux VPS。脚本会自动安装 Python 环境、下载最新预编译 Release、配置 `systemd` 后台常驻，升级时自动保留 `/opt/filecodebox/data` 数据目录：
+
+```bash
+# 默认端口 12345 安装或升级
+curl -fsSL https://raw.githubusercontent.com/zaofengyue/FileCodeBox/main/install_vps.sh | sudo bash
+
+# 自定义端口（例如 8080）
+curl -fsSL https://raw.githubusercontent.com/zaofengyue/FileCodeBox/main/install_vps.sh | sudo PORT=8080 bash
+
+# 卸载服务（保留 /opt/filecodebox/data 数据防误删）
+curl -fsSL https://raw.githubusercontent.com/zaofengyue/FileCodeBox/main/install_vps.sh | sudo bash -s -- uninstall
+```
+
+常用运维命令：
+```bash
+systemctl status filecodebox        # 查看运行状态
+systemctl restart filecodebox       # 重启服务
+journalctl -u filecodebox -f        # 查看实时日志
+```
+
+---
+
+## 方式三：Docker 部署（GHCR 镜像）
+
+支持 `linux/amd64` 与 `linux/arm64`：
 
 ```bash
 docker run -d --restart unless-stopped \
@@ -32,67 +83,37 @@ docker run -d --restart unless-stopped \
   --log-opt max-size=10m \
   --log-opt max-file=3 \
   --name filecodebox \
-  lanol/filecodebox:2.9.0 # x-release-please-version
+  ghcr.io/zaofengyue/filecodebox:latest
 ```
 
-访问 `http://localhost:12345`，完成首次初始化。生产环境建议固定版本号；`latest` 指向最新正式版。
-## AI 客户端与 MCP
+---
 
-FileCodeBox 支持 **MCP Streamable HTTP**，可从兼容的 AI 客户端创建文本和文件分享。服务端点为 `http://<你的服务器地址>:12345/mcp`（本机部署可用 `http://localhost:12345/mcp`），默认无需 Token。工具包括 `share_text` 和 `share_file`。若关闭游客上传或启用 MCP Token 校验，客户端需配置 `Authorization: Bearer <管理员 Token>`。
+## 存储配置建议（Cloudflare R2 / pCloud WebDAV）
 
-详见 [MCP 接入指南](https://fcb-docs.aiuo.net/guide/mcp)。
+所有持久化配置与 SQLite 数据库均位于 `data/filecodebox.db`。在硬盘较小（如 Alwaysdata 1GB）或服务器出站流量较贵（如 GCP）的环境下，建议在后台「系统设置」中接入外部存储：
 
-## 简单，但足够强大
+- **Cloudflare R2（推荐，S3 兼容、每月 10GB 免费且免下行流量费）**
+  - 存储引擎：`s3`
+  - Endpoint URL：`https://<你的AccountID>.r2.cloudflarestorage.com`
+  - Region：`auto`
+  - **S3 代理（`s3_proxy`）**：保持关闭（`0`），下载直接走 R2 链接，省服务器内存与带宽。
+- **pCloud（WebDAV）**
+  - 存储引擎：`webdav`
+  - WebDAV URL：`https://webdav.pcloud.com`（欧洲区为 `https://ewebdav.pcloud.com`）
+  - 填写 pCloud 账号密码即可。
+- **其他网盘**：可配合 AList / OpenList 挂载阿里云盘、夸克、百度网盘等，通过 WebDAV 接入。
 
-<table>
-<tr>
-<td width="33%" valign="top"><b>即传即取</b><br /><sub>文件与文本统一分享，支持拖拽、粘贴、批量与分片上传。</sub></td>
-<td width="33%" valign="top"><b>按需失效</b><br /><sub>按时间、取件次数或永久保存，自动清理过期内容。</sub></td>
-<td width="33%" valign="top"><b>数据自主</b><br /><sub>本地、S3、OneDrive、WebDAV 与 OpenDAL，数据留在自己的基础设施。</sub></td>
-</tr>
-</table>
+---
 
-## 从分享，到管理
+## 自动构建与发布说明
 
-<table>
-<tr>
-<td width="50%"><img src="./.github/images/readme/send.webp" alt="文件发送页面" /></td>
-<td width="50%"><img src="./.github/images/readme/dashboard.webp" alt="管理仪表盘" /></td>
-</tr>
-</table>
+- **预编译 Release 包**（[alwaysdata-release.yml](./.github/workflows/alwaysdata-release.yml)）：推送 `v*` 标签或手动触发 `workflow_dispatch`，自动编译前端并发布 `.tar.gz` 与 `.zip` 到 [Releases](https://github.com/zaofengyue/FileCodeBox/releases)。
+- **Docker 镜像**（[docker-image.yml](./.github/workflows/docker-image.yml)）：推送 `main` 分支或 `v*` 标签，自动构建并推送至 `ghcr.io/zaofengyue/filecodebox`。
 
-<table>
-<tr>
-<td width="33%"><img src="./.github/images/readme/login.webp" alt="管理登录" /></td>
-<td width="33%"><img src="./.github/images/readme/files.webp" alt="文件管理" /></td>
-<td width="33%"><img src="./.github/images/readme/settings.webp" alt="系统设置" /></td>
-</tr>
-</table>
+---
 
-<div align="center">
+## 致谢与协议
 
-`FastAPI`　`Vue 3`　`SQLite`　`Docker`　`S3`　`WebDAV`　`Dark Mode`
-
-</div>
-
-## 继续了解
-
-- [快速开始](https://fcb-docs.aiuo.net/guide/getting-started) · 部署、初始化与升级
-- [存储配置](https://fcb-docs.aiuo.net/guide/storage) · 本地与对象存储
-- [安全设置](https://fcb-docs.aiuo.net/guide/security) · 限流、会话与访问保护
-- [API 文档](https://fcb-docs.aiuo.net/api/) · 上传、取件与管理接口
-- [前端源码](https://github.com/vastsa/FileCodeBoxFronted) · 当前 2024 主题
-
-## 参与项目
-
-欢迎 [提交 Issue](https://github.com/vastsa/FileCodeBox/issues/new/choose) 或 Pull Request。项目基于 [LGPL-3.0](./LICENSE) 发布。
-
-## 免责声明
-
-本项目仅供合法的文件与文本分享场景使用。请勿上传、存储或传播违法、侵权或未经授权的内容；使用者应自行承担部署、数据合规与内容管理责任。
-
-<div align="center">
-
-**如果 FileCodeBox 对你有帮助，欢迎点亮一个 Star。**
-
-</div>
+- 上游原项目：[vastsa/FileCodeBox](https://github.com/vastsa/FileCodeBox) · [官方文档](https://fcb-docs.aiuo.net/) · [前端源码](https://github.com/vastsa/FileCodeBoxFronted)
+- 开源协议：[LGPL-3.0](./LICENSE)
+- 免责声明：本项目仅供合法的文件与文本分享场景使用，请勿上传、存储或传播违法、侵权或未经授权的内容。
