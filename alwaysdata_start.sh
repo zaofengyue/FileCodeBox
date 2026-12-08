@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Alwaysdata User Program startup script for FileCodeBox (256MB RAM friendly)
+APP_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "$APP_DIR"
+
+export APP_ENV="${APP_ENV:-production}"
+export LOG_LEVEL="${LOG_LEVEL:-warning}"
+export ACCESS_LOG="${ACCESS_LOG:-false}"
+export MALLOC_TRIM_THRESHOLD_="${MALLOC_TRIM_THRESHOLD_:-65536}"
+
+BIND_HOST="${IP:-${HOST:-0.0.0.0}}"
+BIND_PORT="${PORT:-12345}"
+
+# Prefer local virtualenv if present
+if [ -x "$APP_DIR/.venv/bin/uvicorn" ]; then
+  UVICORN_BIN="$APP_DIR/.venv/bin/uvicorn"
+else
+  UVICORN_BIN="uvicorn"
+fi
+
+exec "$UVICORN_BIN" main:app \
+  --host "$BIND_HOST" \
+  --port "$BIND_PORT" \
+  --workers 1 \
+  --log-level "$LOG_LEVEL" \
+  --no-access-log \
+  --timeout-keep-alive 5 \
+  --proxy-headers \
+  --forwarded-allow-ips "${FORWARDED_ALLOW_IPS:-*}"

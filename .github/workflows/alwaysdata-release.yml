@@ -1,0 +1,114 @@
+name: Build & Release Alwaysdata Package
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag name (e.g. v2.9.0-alwaysdata)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Determine release tag
+        id: meta
+        shell: bash
+        run: |
+          if [ "${{ github.event_name }}" = "push" ]; then
+            TAG="${GITHUB_REF_NAME}"
+          elif [ -n "${{ github.event.inputs.tag }}" ]; then
+            TAG="${{ github.event.inputs.tag }}"
+          else
+            APP_VER="$(tr -d '[:space:]' < VERSION)"
+            TAG="v${APP_VER}-alwaysdata"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+          echo "Using release tag: ${TAG}"
+
+      - name: Setup Node.js and pnpm
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Enable pnpm
+        run: |
+          corepack enable
+          corepack prepare pnpm@9.15.9 --activate
+
+      - name: Build 2024 frontend theme
+        shell: bash
+        run: |
+          mkdir -p /tmp/fcb-build
+          git clone --depth 1 https://github.com/vastsa/FileCodeBoxFronted.git /tmp/fcb-build/fronted-2024
+          cd /tmp/fcb-build/fronted-2024
+          pnpm install --frozen-lockfile --prod=false
+          VITE_GIT_COMMIT="$(git rev-parse HEAD)" pnpm run build
+
+          if [ -d "/tmp/fcb-build/FileCodeBox/themes/2024" ]; then
+            THEME_SRC="/tmp/fcb-build/FileCodeBox/themes/2024"
+          elif [ -d "/tmp/fcb-build/fronted-2024/dist" ]; then
+            THEME_SRC="/tmp/fcb-build/fronted-2024/dist"
+          else
+            echo "Frontend build output not found!" >&2
+            exit 1
+          fi
+
+          mkdir -p "${GITHUB_WORKSPACE}/themes"
+          cp -r "$THEME_SRC" "${GITHUB_WORKSPACE}/themes/2024"
+          ls -la "${GITHUB_WORKSPACE}/themes/2024"
+
+      - name: Package Alwaysdata bundle
+        shell: bash
+        env:
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          STAGE_DIR="/tmp/filecodebox-alwaysdata"
+          rm -rf "$STAGE_DIR"
+          mkdir -p "$STAGE_DIR"
+
+          cp -r apps core themes "$STAGE_DIR/"
+          cp main.py VERSION requirements.txt requirements.lock.txt LICENSE alwaysdata_start.sh DEPLOY_ALWAYSDATA.md "$STAGE_DIR/"
+
+          # Normalize line endings and permissions for Linux
+          sed -i 's/\r$//' "$STAGE_DIR/alwaysdata_start.sh"
+          chmod +x "$STAGE_DIR/alwaysdata_start.sh"
+
+          # Remove any python cache files if present
+          find "$STAGE_DIR" -name "__pycache__" -type d -exec rm -rf {} +
+          find "$STAGE_DIR" -name "*.pyc" -delete
+
+          mkdir -p dist
+          tar -czf "dist/filecodebox-alwaysdata-${TAG}.tar.gz" -C "$STAGE_DIR" .
+          (cd "$STAGE_DIR" && zip -qr "${GITHUB_WORKSPACE}/dist/filecodebox-alwaysdata-${TAG}.zip" .)
+          ls -lh dist/
+
+      - name: Publish GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" \
+              "dist/filecodebox-alwaysdata-${TAG}.tar.gz" \
+              "dist/filecodebox-alwaysdata-${TAG}.zip" \
+              --clobber
+          else
+            gh release create "$TAG" \
+              "dist/filecodebox-alwaysdata-${TAG}.tar.gz" \
+              "dist/filecodebox-alwaysdata-${TAG}.zip" \
+              --title "FileCodeBox ${TAG} (Alwaysdata 预编译版)" \
+              --notes "已包含预编译的 2024 前端主题（themes/2024）与 Alwaysdata 启动脚本（alwaysdata_start.sh），保留完整存储依赖（支持 Cloudflare R2 / S3、pCloud WebDAV、本地存储）。部署说明见包内 DEPLOY_ALWAYSDATA.md。"
+          fi
