@@ -54,7 +54,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "expire_style": ["day", "hour", "minute", "forever", "count"],
     "code_generate_type": "secret",
     "upload_minute": 1,
-    "enable_chunk": 0,
+    "enable_chunk": 1,
     "webdav_url": "",
     "webdav_password": "",
     "webdav_username": "",

@@ -155,7 +155,7 @@ def parse_setup_options(data: dict) -> dict:
             get_form_value(data, "allowed_file_types", "*")
         ),
         "code_generate_type": code_generate_type,
-        "enable_chunk": int(normalize_bool_field(data, "enable_chunk", False)),
+        "enable_chunk": int(normalize_bool_field(data, "enable_chunk", True)),
         "error_count": parse_int_field(
             data, "error_count", DEFAULT_CONFIG["error_count"], "取件错误次数限制", 1
         ),
@@ -223,7 +223,7 @@ def build_setup_page(error: str = "", form: dict | None = None) -> str:
         " checked" if normalize_bool_field(form, "open_upload", True) else ""
     )
     chunk_checked = (
-        " checked" if normalize_bool_field(form, "enable_chunk", False) else ""
+        " checked" if normalize_bool_field(form, "enable_chunk", True) else ""
     )
     code_generate_type = get_form_value(
         form, "code_generate_type", DEFAULT_CONFIG["code_generate_type"]
