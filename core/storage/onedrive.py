@@ -7,7 +7,7 @@ from typing import BinaryIO, Optional
 import aiofiles
 import aiohttp
 import asyncio
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 import datetime
 import re
 from core.errors import StorageError
@@ -76,13 +76,12 @@ class OneDriveFileStorage(FileStorageInterface):
 
     def _get_path_str(self, path):
         if isinstance(path, str):
-            path = path.replace("\\", "/").replace("//", "/").split("/")
-        elif isinstance(path, Path):
-            path = str(path).replace("\\", "/").replace("//", "/").split("/")
+            parts = path.replace("\\", "/").replace("//", "/").split("/")
+        elif isinstance(path, (Path, PurePosixPath)):
+            parts = str(path).replace("\\", "/").replace("//", "/").split("/")
         else:
             raise TypeError("path must be str or Path")
-        path[-1] = path[-1].split(".")[0]
-        return "/".join(path)
+        return "/".join(parts)
 
     async def save_file(
         self, stream: BinaryIO, save_path: str, content_type: Optional[str] = None
@@ -236,7 +235,9 @@ class OneDriveFileStorage(FileStorageInterface):
 
     async def save_chunk(self, upload_id: str, chunk_index: int, chunk_data: bytes, chunk_hash: str, save_path: str):
         """保存分片到 OneDrive"""
-        chunk_path = str(Path(save_path).parent / "chunks" / upload_id / f"{chunk_index}.part")
+        chunk_path = (
+            PurePosixPath(save_path.replace("\\", "/")).parent / "chunks" / upload_id / f"{chunk_index}.part"
+        ).as_posix()
         await asyncio.to_thread(self._save_chunk, chunk_path, chunk_data)
 
     def _read_chunk(self, chunk_path: str) -> bytes:
@@ -268,7 +269,9 @@ class OneDriveFileStorage(FileStorageInterface):
     async def merge_chunks(self, upload_id: str, total_chunks: int, chunk_size: int, save_path: str, chunk_records: dict) -> tuple[str, str]:
         """合并 OneDrive 上的分片文件，使用临时文件避免内存问题"""
         file_sha256 = hashlib.sha256()
-        chunk_dir = str(Path(save_path).parent / "chunks" / upload_id)
+        chunk_dir = (
+            PurePosixPath(save_path.replace("\\", "/")).parent / "chunks" / upload_id
+        ).as_posix()
 
         # 使用临时文件存储合并数据
         with tempfile.NamedTemporaryFile(delete=False) as temp_file:
@@ -311,7 +314,9 @@ class OneDriveFileStorage(FileStorageInterface):
 
     async def clean_chunks(self, upload_id: str, save_path: str):
         """清理 OneDrive 上的临时分片文件"""
-        chunk_dir = str(Path(save_path).parent / "chunks" / upload_id)
+        chunk_dir = (
+            PurePosixPath(save_path.replace("\\", "/")).parent / "chunks" / upload_id
+        ).as_posix()
         try:
             await asyncio.to_thread(self._delete_chunk_dir, chunk_dir)
         except Exception as e:

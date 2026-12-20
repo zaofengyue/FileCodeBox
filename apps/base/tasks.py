@@ -10,6 +10,7 @@ from tortoise.expressions import Q
 
 from apps.base.models import (
     FileCodes,
+    KeyValue,
     PresignUploadSession,
     StorageReservation,
     UploadChunk,
@@ -20,36 +21,56 @@ from core.logger import logger
 from core.settings import settings, data_root
 from core.storage import FileStorageInterface, StoredFile, storages
 from apps.base.services import stored_file_of
-from apps.base.local_share import is_local_ref
+from apps.base.local_share import should_skip_storage_delete
 from core.utils import get_now
+
+
+def _cleanup_local_empty_dirs() -> None:
+    """Delete empty directories under local share/data bottom-up, keeping the root."""
+    storage_prefix = str(getattr(settings, "storage_path", "") or "").replace("\\", "/").strip("/")
+    base_dir = os.path.join(data_root, *storage_prefix.split("/"), "share", "data") if storage_prefix else os.path.join(data_root, "share", "data")
+    if not os.path.isdir(base_dir):
+        return
+    base_dir_abs = os.path.abspath(base_dir)
+    for root, _dirs, _files in os.walk(base_dir_abs, topdown=False):
+        if os.path.abspath(root) == base_dir_abs:
+            continue
+        try:
+            if not os.listdir(root):
+                os.rmdir(root)
+        except OSError:
+            pass
+
 
 async def delete_expire_files():
     while True:
         try:
             await refresh_settings()
             file_storage: FileStorageInterface = storages[settings.file_storage]()
-            # 遍历 share目录下的所有文件夹，删除空的文件夹，并判断父目录是否为空，如果为空也删除
-            if settings.file_storage == "local":
-                for root, dirs, files in os.walk(f"{data_root}/share/data"):
-                    if not dirs and not files:
-                        os.rmdir(root)
             await ip_limit["error"].remove_expired_ip()
             await ip_limit["metadata"].remove_expired_ip()
             await ip_limit["upload"].remove_expired_ip()
-            await StorageReservation.filter(expires_at__lte=await get_now()).delete()
+            await ip_limit["login"].remove_expired_ip()
+            now = await get_now()
+            await StorageReservation.filter(expires_at__lte=now).delete()
+            # 方案 B：过期时间已过 OR 剩余次数归零，先到先删
             expire_data = await FileCodes.filter(
-                Q(expired_at__lt=await get_now()) | Q(expired_count=0)
+                Q(expired_at__lt=now) | Q(expired_count=0)
             ).all()
             for exp in expire_data:
                 try:
-                    if not is_local_ref(exp):
+                    if not should_skip_storage_delete(exp):
                         await file_storage.delete_file(stored_file_of(exp))
                 except Exception as e:
                     logger.error(f"删除过期文件失败 code={exp.code}: {e}")
                 try:
+                    await KeyValue.filter(key=f"admin_file_metadata:{exp.id}").delete()
                     await exp.delete()
                 except Exception as e:
                     logger.error(f"删除记录失败 code={exp.code}: {e}")
+            # 删除过期文件后再自底向上清理本地空目录
+            if settings.file_storage == "local":
+                await asyncio.to_thread(_cleanup_local_empty_dirs)
         except Exception as e:
             logger.error(e)
         finally:

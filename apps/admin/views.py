@@ -121,12 +121,10 @@ async def build_dashboard_recent_file(file_code: FileCodes) -> dict:
 
 
 def _expired_predicate(now: datetime.datetime) -> Q:
-    """SQL version of FileCodes.is_expired:
-    expired_at IS NOT NULL AND ((expired_count < 0 AND expired_at < now) OR expired_count = 0)
+    """SQL version of FileCodes.is_expired (方案 B：次数与有效期先到先失效):
+    expired_at < now OR expired_count = 0
     """
-    return Q(expired_at__isnull=False) & (
-        Q(expired_count__lt=0, expired_at__lt=now) | Q(expired_count=0)
-    )
+    return Q(expired_at__lt=now) | Q(expired_count=0)
 
 
 async def _sum_size(queryset) -> int:
@@ -175,9 +173,7 @@ async def dashboard(file_service: FileService = Depends(get_file_service)):
     )
 
     recent_file_codes = await FileCodes.all().order_by("-created_at").limit(8)
-    health_summary = await file_service.build_file_health_summary(
-        await FileCodes.all(), now=now
-    )
+    health_summary = await file_service.build_file_health_summary_lightweight(now=now)
     recent_activities = await file_service.list_admin_activities(limit=8)
     return APIResponse(
         detail={

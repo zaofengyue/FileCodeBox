@@ -17,6 +17,11 @@ BIND_PORT="${PORT:-12345}"
 # external clients from spoofing X-Forwarded-For to bypass IP rate limits.
 DEFAULT_TRUSTED_PROXIES="127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,::1/128,fc00::/7,fe80::/10"
 
+ACCESS_LOG_ARG="--no-access-log"
+if [ "$ACCESS_LOG" = "true" ] || [ "$APP_ENV" != "production" ]; then
+  ACCESS_LOG_ARG="--access-log"
+fi
+
 # Prefer local virtualenv if present
 if [ -x "$APP_DIR/.venv/bin/uvicorn" ]; then
   UVICORN_BIN="$APP_DIR/.venv/bin/uvicorn"
@@ -29,7 +34,7 @@ exec "$UVICORN_BIN" main:app \
   --port "$BIND_PORT" \
   --workers 1 \
   --log-level "$LOG_LEVEL" \
-  --no-access-log \
+  "$ACCESS_LOG_ARG" \
   --timeout-keep-alive 5 \
   --proxy-headers \
   --forwarded-allow-ips "${FORWARDED_ALLOW_IPS:-$DEFAULT_TRUSTED_PROXIES}"

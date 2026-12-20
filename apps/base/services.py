@@ -224,9 +224,8 @@ class FileUploadService:
         if len(completed_chunks) != chunk_info.total_chunks:
             raise HTTPException(400, "分片不完整")
 
-        # 用分片数 * chunk_size 校验最大可能大小
-        max_total_size = len(completed_chunks) * chunk_info.chunk_size
-        if max_total_size > settings.upload_size:
+        # 校验声明文件大小（分片阶段已按真实尾片大小严格约束总上传字节数）
+        if chunk_info.file_size > settings.upload_size:
             save_path = chunk_info.save_path
             cleanup_succeeded = True
             if save_path:
@@ -388,10 +387,29 @@ class FileUploadService:
         if not await storage.file_exists(session.save_path):
             raise HTTPException(404, "文件未上传或上传失败")
 
+        actual_size = await storage.get_file_size(session.save_path)
+        if actual_size is not None:
+            if actual_size > settings.upload_size or abs(actual_size - session.file_size) > 1024:
+                await rollback_saved_file(
+                    storage,
+                    os.path.dirname(session.save_path),
+                    os.path.basename(session.save_path),
+                    context="预签名确认：实际文件大小超限或与声明不符",
+                    upload_id=session.upload_id,
+                )
+                await session.delete()
+                await release_storage(f"presign:{session.upload_id}")
+                if actual_size > settings.upload_size:
+                    max_size_mb = settings.upload_size / (1024 * 1024)
+                    raise HTTPException(
+                        403, f"实际上传大小超过限制，最大为 {max_size_mb:.2f} MB"
+                    )
+                raise HTTPException(400, "文件大小与声明不符")
+
         try:
             code = await FileUploadService.create_file_record(
                 session.file_name,
-                session.file_size,
+                actual_size if actual_size is not None else session.file_size,
                 os.path.dirname(session.save_path),
                 session.expire_value,
                 session.expire_style,

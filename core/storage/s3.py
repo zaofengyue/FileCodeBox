@@ -5,7 +5,7 @@ from typing import BinaryIO, Optional
 
 import aiohttp
 import asyncio
-from pathlib import Path
+from pathlib import PurePosixPath
 import aioboto3
 from botocore.config import Config
 from core.errors import StorageError
@@ -179,7 +179,9 @@ class S3FileStorage(FileStorageInterface):
         保存分片到 S3（使用独立对象存储每个分片）
         注意：这里不使用 S3 原生的 multipart upload，而是将每个分片作为独立对象存储
         """
-        chunk_key = str(Path(save_path).parent / "chunks" / upload_id / f"{chunk_index}.part")
+        chunk_key = (
+            PurePosixPath(save_path.replace("\\", "/")).parent / "chunks" / upload_id / f"{chunk_index}.part"
+        ).as_posix()
         async with self._client() as s3:
             # 将分片作为独立对象上传
             await s3.put_object(
@@ -198,7 +200,9 @@ class S3FileStorage(FileStorageInterface):
         使用 S3 的 multipart upload API 实现流式合并，避免内存问题
         """
         file_sha256 = hashlib.sha256()
-        chunk_dir = str(Path(save_path).parent / "chunks" / upload_id)
+        chunk_dir = (
+            PurePosixPath(save_path.replace("\\", "/")).parent / "chunks" / upload_id
+        ).as_posix()
 
         async with self._client() as s3:
             # 创建 multipart upload
@@ -283,7 +287,9 @@ class S3FileStorage(FileStorageInterface):
         :param save_path: 文件保存路径
         """
         # 尾部斜杠防止误删 upload_id 相同前缀的其他会话。
-        chunk_dir = str(Path(save_path).parent / "chunks" / upload_id) + "/"
+        chunk_dir = (
+            PurePosixPath(save_path.replace("\\", "/")).parent / "chunks" / upload_id
+        ).as_posix() + "/"
         async with self._client() as s3:
             paginator = s3.get_paginator("list_objects_v2")
             async for page in paginator.paginate(Bucket=self.bucket_name, Prefix=chunk_dir):
@@ -340,5 +346,25 @@ class S3FileStorage(FileStorageInterface):
 
             logger.warning(f"S3文件确认失败 key={save_path}: {last_error}")
             return False
+
+    async def get_file_size(self, save_path: str) -> Optional[int]:
+        """通过 head_object 读取 S3/R2 对象的真实字节大小。"""
+        async with self._client() as s3:
+            try:
+                head_response = await s3.head_object(
+                    Bucket=self.bucket_name, Key=save_path
+                )
+                if "ContentLength" in head_response:
+                    return int(head_response["ContentLength"])
+                http_headers = head_response.get("ResponseMetadata", {}).get(
+                    "HTTPHeaders", {}
+                )
+                if "content-length" in {k.lower(): v for k, v in http_headers.items()}:
+                    for k, v in http_headers.items():
+                        if k.lower() == "content-length":
+                            return int(v)
+            except Exception as e:
+                logger.warning(f"S3读取文件大小失败 key={save_path}: {e}")
+        return None
 
 

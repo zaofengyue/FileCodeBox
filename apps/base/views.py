@@ -109,12 +109,11 @@ async def get_code_file_by_code(
 
 
 async def consume_file_usage(file_code: FileCodes) -> bool:
-    """原子校验分享状态并记录一次实际领取。"""
+    """原子校验分享状态并记录一次实际领取（方案 B：时间与次数先到先失效）。"""
     now = await get_now()
     eligible = (
-        Q(expired_count__gt=0)
-        | Q(expired_count__lt=0, expired_at__gt=now)
-        | Q(expired_count__lt=0, expired_at=None)
+        (Q(expired_at__isnull=True) | Q(expired_at__gt=now))
+        & (Q(expired_count__lt=0) | Q(expired_count__gt=0))
     )
     updated = await FileCodes.filter(Q(id=file_code.id) & eligible).update(
         expired_count=Case(
@@ -262,7 +261,7 @@ async def download_file(key: str, code: str, ip: str = Depends(ip_limit["error"]
         return APIResponse(code=404, detail="文件已过期")
     return (
         APIResponse(detail=file_code.text)
-        if file_code.text
+        if file_code.text is not None
         else response_from_download(await get_stored_download(file_code, file_storage))
     )
 
@@ -293,17 +292,21 @@ async def parse_complete_upload(request: Request) -> CompleteUploadModel:
 
 
 @chunk_api.post("/upload/init/", dependencies=[Depends(share_required_login)])
-async def init_chunk_upload(data: InitChunkUploadModel = Depends(parse_init_chunk_upload)):
+async def init_chunk_upload(
+    data: InitChunkUploadModel = Depends(parse_init_chunk_upload),
+    ip: str = Depends(ip_limit["upload"]),
+):
+    if not settings.enable_chunk:
+        raise HTTPException(status_code=403, detail="未启用分片上传")
     safe_file_name = await sanitize_filename(unquote(data.file_name or ""))
     validate_file_type(safe_file_name)
-    # 服务端校验：根据 total_chunks * chunk_size 计算理论最大上传量
-    total_chunks = (data.file_size + data.chunk_size - 1) // data.chunk_size
-    max_possible_size = total_chunks * data.chunk_size
-    if max_possible_size > settings.upload_size:
+    # 校验真实声明文件大小（而非 total_chunks * chunk_size，避免非分片整数倍被误杀）
+    if data.file_size > settings.upload_size:
         max_size_mb = settings.upload_size / (1024 * 1024)
         raise HTTPException(
             status_code=403, detail=f"文件大小超过限制，最大为 {max_size_mb:.2f} MB"
         )
+    total_chunks = (data.file_size + data.chunk_size - 1) // data.chunk_size
 
     # 断点续传：检查是否存在相同文件的未完成上传会话
     existing_session = await UploadChunk.filter(
@@ -364,6 +367,7 @@ async def init_chunk_upload(data: InitChunkUploadModel = Depends(parse_init_chun
     except Exception:
         await release_storage(reservation_token)
         raise
+    ip_limit["upload"].add_ip(ip)
     return APIResponse(
         detail={
             "existed": False,
@@ -384,6 +388,8 @@ async def upload_chunk(
     chunk_index: int,
     chunk: UploadFile = File(...),
 ):
+    if not settings.enable_chunk:
+        raise HTTPException(status_code=403, detail="未启用分片上传")
     # 获取上传会话信息
     chunk_info = await UploadChunk.filter(upload_id=upload_id, chunk_index=-1).first()
     if not chunk_info:
@@ -415,23 +421,22 @@ async def upload_chunk(
         validate_header_bytes(chunk_info.file_name, None, chunk_data[:64])
     chunk_size = len(chunk_data)
 
-    # 校验分片大小不超过声明的 chunk_size
-    if chunk_size > chunk_info.chunk_size:
-        raise HTTPException(
-            status.HTTP_400_BAD_REQUEST,
-            detail=f"分片大小超过声明值: 最大 {chunk_info.chunk_size}, 实际 {chunk_size}",
-        )
-
-    # 计算已上传分片数，校验累计大小不超限（用分片数 * chunk_size 估算）
-    uploaded_count = await UploadChunk.filter(
-        upload_id=upload_id, completed=True, chunk_index__gte=0
-    ).count()
-    # 已上传分片的最大可能大小 + 当前分片
-    max_uploaded_size = uploaded_count * chunk_info.chunk_size + chunk_size
-    if max_uploaded_size > settings.upload_size:
+    # 校验分片大小不超过声明上限（尾片按剩余字节精确约束，确保总上传量 <= file_size <= upload_size）
+    if chunk_info.file_size > settings.upload_size:
         max_size_mb = settings.upload_size / (1024 * 1024)
         raise HTTPException(
-            status_code=403, detail=f"累计上传大小超过限制，最大为 {max_size_mb:.2f} MB"
+            status_code=403, detail=f"文件大小超过限制，最大为 {max_size_mb:.2f} MB"
+        )
+    if chunk_index < chunk_info.total_chunks - 1:
+        max_allowed_chunk_size = chunk_info.chunk_size
+    else:
+        max_allowed_chunk_size = max(
+            0, chunk_info.file_size - (chunk_info.total_chunks - 1) * chunk_info.chunk_size
+        )
+    if chunk_size > max_allowed_chunk_size:
+        raise HTTPException(
+            status.HTTP_400_BAD_REQUEST,
+            detail=f"分片大小超过声明值: 最大 {max_allowed_chunk_size}, 实际 {chunk_size}",
         )
 
     chunk_hash = hashlib.sha256(chunk_data).hexdigest()
@@ -513,7 +518,11 @@ async def get_upload_status(upload_id: str):
             "chunk_size": chunk_info.chunk_size,
             "total_chunks": chunk_info.total_chunks,
             "uploaded_chunks": list(uploaded_chunks),
-            "progress": len(uploaded_chunks) / chunk_info.total_chunks * 100,
+            "progress": (
+                len(uploaded_chunks) / chunk_info.total_chunks * 100
+                if chunk_info.total_chunks > 0
+                else 0.0
+            ),
         }
     )
 
@@ -526,6 +535,8 @@ async def complete_upload(
     data: CompleteUploadModel = Depends(parse_complete_upload),
     ip: str = Depends(ip_limit["upload"]),
 ):
+    if not settings.enable_chunk:
+        raise HTTPException(status_code=403, detail="未启用分片上传")
     # 获取上传基本信息
     chunk_info = await UploadChunk.filter(upload_id=upload_id, chunk_index=-1).first()
     if not chunk_info:

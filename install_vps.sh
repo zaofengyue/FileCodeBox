@@ -58,6 +58,14 @@ if [ -z "${FORWARDED_ALLOW_IPS+x}" ]; then
   EXISTING_FWD="$(read_existing_env FORWARDED_ALLOW_IPS)"
   FORWARDED_ALLOW_IPS="${EXISTING_FWD:-127.0.0.1,::1}"
 fi
+if [ -z "${LOG_LEVEL+x}" ]; then
+  EXISTING_LOG_LEVEL="$(read_existing_env LOG_LEVEL)"
+  LOG_LEVEL="${EXISTING_LOG_LEVEL:-warning}"
+fi
+if [ -z "${ACCESS_LOG+x}" ]; then
+  EXISTING_ACCESS_LOG="$(read_existing_env ACCESS_LOG)"
+  ACCESS_LOG="${EXISTING_ACCESS_LOG:-false}"
+fi
 
 install_sys_deps() {
   if command -v apt-get >/dev/null 2>&1; then
@@ -136,6 +144,11 @@ fi
 "$INSTALL_DIR/.venv/bin/pip" install --no-cache-dir --upgrade pip -q
 "$INSTALL_DIR/.venv/bin/pip" install --no-cache-dir -r "$INSTALL_DIR/requirements.txt"
 
+ACCESS_LOG_ARG="--no-access-log"
+if [ "$ACCESS_LOG" = "true" ]; then
+  ACCESS_LOG_ARG="--access-log"
+fi
+
 info "正在写入 systemd 服务 ${SERVICE_FILE}..."
 cat > "$SERVICE_FILE" <<EOF
 [Unit]
@@ -146,13 +159,13 @@ After=network.target
 Type=simple
 WorkingDirectory=${INSTALL_DIR}
 Environment="APP_ENV=production"
-Environment="LOG_LEVEL=warning"
-Environment="ACCESS_LOG=false"
+Environment="LOG_LEVEL=${LOG_LEVEL}"
+Environment="ACCESS_LOG=${ACCESS_LOG}"
 Environment="MALLOC_TRIM_THRESHOLD_=65536"
 Environment="HOST=${HOST}"
 Environment="PORT=${PORT}"
 Environment="FORWARDED_ALLOW_IPS=${FORWARDED_ALLOW_IPS}"
-ExecStart=${INSTALL_DIR}/.venv/bin/uvicorn main:app --host ${HOST} --port ${PORT} --workers 1 --log-level warning --no-access-log --timeout-keep-alive 5 --proxy-headers --forwarded-allow-ips "${FORWARDED_ALLOW_IPS}"
+ExecStart=${INSTALL_DIR}/.venv/bin/uvicorn main:app --host ${HOST} --port ${PORT} --workers 1 --log-level ${LOG_LEVEL} ${ACCESS_LOG_ARG} --timeout-keep-alive 5 --proxy-headers --forwarded-allow-ips "${FORWARDED_ALLOW_IPS}"
 Restart=on-failure
 RestartSec=3
 

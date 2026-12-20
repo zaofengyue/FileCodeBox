@@ -98,8 +98,15 @@ docker run -d --restart unless-stopped \
 - **pCloud（WebDAV）**
   - 存储引擎：`webdav`
   - WebDAV URL：`https://webdav.pcloud.com`（欧洲区为 `https://ewebdav.pcloud.com`）
-  - 填写 pCloud 账号密码即可。
+  - **WebDAV 根目录（`webdav_root_path`）**：默认 `filebox_storage`（v2.9.5 起正式生效；若从旧版升级，请先把网盘根目录下原有的 `share` 文件夹移入 `filebox_storage/`，或将此项留空）。
+  - 填写 pCloud 账号密码即可；建议开启分片上传（v2.9.4 起默认开启）以避开虚拟主机单次大请求中断。
 - **其他网盘**：可配合 AList / OpenList 挂载阿里云盘、夸克、百度网盘等，通过 WebDAV 接入。
+- **可选后端说明**：默认依赖不包含 OneDrive / OpenDAL 所需包；如需使用请自行安装 `msal` + `Office365-REST-Python-Client` 或 `opendal`。
+
+> **重要说明**：
+> - **过期策略**：自 v2.9.5 起统一为「有效期与取件次数先到先失效」（按次数分享同时受默认 24 小时有效期约束）。
+> - **Cloudflare CDN 限流**：若站点套了 Cloudflare 代理，请在后台 `trusted_proxies` 中填入 Cloudflare IP 段，避免同一节点用户共用限流配额。
+> - **本地源码运行**：仓库不包含前端产物（`themes/` 在 `.gitignore` 中），本地运行 `python main.py` 前请先从 Release 包解压 `themes/2024` 到项目根目录。
 
 ---
 

@@ -178,6 +178,12 @@ class FileStorageInterface:
         """
         raise NotImplementedError
 
+    async def get_file_size(self, save_path: str) -> Optional[int]:
+        """
+        获取已存储文件的实际字节大小；不支持时返回 None。
+        """
+        return None
+
     async def clean_chunks(self, upload_id: str, save_path: str):
         """
         清理临时分片文件

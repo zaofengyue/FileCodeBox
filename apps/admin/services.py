@@ -477,7 +477,33 @@ class FileService:
         sort_by = self._normalize_sort_by(sort_by)
         reverse = sort_order.strip().lower() != "asc"
 
-        all_files = await FileCodes.all()
+        lightweight = not keyword
+        if lightweight:
+            text_ids = set(
+                await FileCodes.filter(text__isnull=False).values_list("id", flat=True)
+            )
+            rows = await FileCodes.all().values(
+                "id",
+                "code",
+                "prefix",
+                "suffix",
+                "uuid_file_name",
+                "file_path",
+                "size",
+                "expired_at",
+                "expired_count",
+                "used_count",
+                "created_at",
+                "file_hash",
+                "is_chunked",
+                "upload_id",
+            )
+            all_files = [
+                FileCodes(**row, text=("" if row["id"] in text_ids else None))
+                for row in rows
+            ]
+        else:
+            all_files = await FileCodes.all()
         now = await get_now()
         enriched_files = []
         summary = {
@@ -515,7 +541,16 @@ class FileService:
             reverse=reverse,
         )
         offset = (page - 1) * size
-        return enriched_files[offset : offset + size], len(enriched_files), summary
+        page_items = enriched_files[offset : offset + size]
+        if lightweight and page_items:
+            page_text_ids = [item["id"] for item in page_items if item["is_text"]]
+            if page_text_ids:
+                text_rows = await FileCodes.filter(id__in=page_text_ids).values("id", "text")
+                text_map = {row["id"]: row["text"] for row in text_rows}
+                for item in page_items:
+                    if item["is_text"] and item["id"] in text_map:
+                        item["text"] = text_map[item["id"]]
+        return page_items, len(enriched_files), summary
 
     def _empty_health_summary(self) -> dict[str, int]:
         return {
@@ -551,6 +586,35 @@ class FileService:
             summary["storage_issue_count"] += 1
         if "never_retrieved" in reasons:
             summary["never_retrieved_count"] += 1
+
+    async def build_file_health_summary_lightweight(
+        self, now: Optional[datetime] = None
+    ) -> dict[str, int]:
+        """Compute dashboard health summary without loading full text blobs."""
+        text_ids = set(
+            await FileCodes.filter(text__isnull=False).values_list("id", flat=True)
+        )
+        rows = await FileCodes.all().values(
+            "id",
+            "code",
+            "prefix",
+            "suffix",
+            "uuid_file_name",
+            "file_path",
+            "size",
+            "expired_at",
+            "expired_count",
+            "used_count",
+            "created_at",
+            "file_hash",
+            "is_chunked",
+            "upload_id",
+        )
+        file_codes = [
+            FileCodes(**row, text=("" if row["id"] in text_ids else None))
+            for row in rows
+        ]
+        return await self.build_file_health_summary(file_codes, now=now)
 
     async def build_file_health_summary(
         self, file_codes: list[FileCodes], now: Optional[datetime] = None
@@ -1282,7 +1346,12 @@ class FileService:
             next_limit = download_limit if download_limit is not None else 5
             if next_limit < 1:
                 raise HTTPException(status_code=400, detail="取件次数必须大于 0")
-            return {"expired_count": next_limit}
+            updates: dict[str, Any] = {"expired_count": next_limit}
+            if file_code.expired_at is not None:
+                comparable_expired_at = self._align_datetime(file_code.expired_at, now)
+                if comparable_expired_at <= now:
+                    updates["expired_at"] = now + timedelta(hours=24)
+            return updates
 
         raise HTTPException(status_code=400, detail="不支持的策略动作")
 
@@ -1400,7 +1469,7 @@ class FileService:
         file_code = await FileCodes.filter(id=file_id).first()
         if not file_code:
             raise HTTPException(status_code=404, detail="文件不存在")
-        if file_code.text:
+        if file_code.text is not None:
             return APIResponse(detail=file_code.text)
         else:
             return response_from_download(await get_stored_download(file_code, self.file_storage))

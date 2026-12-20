@@ -6,7 +6,7 @@ from typing import BinaryIO, Optional
 
 import aiofiles
 import asyncio
-from pathlib import Path
+from pathlib import PurePosixPath
 from core.errors import StorageError
 from core.settings import settings
 from core.utils import get_file_url
@@ -98,13 +98,17 @@ class OpenDALFileStorage(FileStorageInterface):
 
     async def save_chunk(self, upload_id: str, chunk_index: int, chunk_data: bytes, chunk_hash: str, save_path: str):
         """保存分片到 OpenDAL 存储"""
-        chunk_path = str(Path(save_path).parent / "chunks" / upload_id / f"{chunk_index}.part")
+        chunk_path = (
+            PurePosixPath(save_path.replace("\\", "/")).parent / "chunks" / upload_id / f"{chunk_index}.part"
+        ).as_posix()
         await self.operator.write(chunk_path, chunk_data)
 
     async def merge_chunks(self, upload_id: str, total_chunks: int, chunk_size: int, save_path: str, chunk_records: dict) -> tuple[str, str]:
         """合并 OpenDAL 存储上的分片文件，使用临时文件避免内存问题"""
         file_sha256 = hashlib.sha256()
-        chunk_dir = str(Path(save_path).parent / "chunks" / upload_id)
+        chunk_dir = (
+            PurePosixPath(save_path.replace("\\", "/")).parent / "chunks" / upload_id
+        ).as_posix()
 
         # 使用临时文件存储合并数据
         with tempfile.NamedTemporaryFile(delete=False) as temp_file:
@@ -138,7 +142,9 @@ class OpenDALFileStorage(FileStorageInterface):
 
     async def clean_chunks(self, upload_id: str, save_path: str):
         """清理 OpenDAL 存储上的临时分片文件"""
-        chunk_dir = str(Path(save_path).parent / "chunks" / upload_id)
+        chunk_dir = (
+            PurePosixPath(save_path.replace("\\", "/")).parent / "chunks" / upload_id
+        ).as_posix()
         try:
             # OpenDAL 支持递归删除
             await self.operator.remove_all(chunk_dir)
