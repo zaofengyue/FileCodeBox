@@ -11,6 +11,7 @@ REPO="${REPO:-zaofengyue/FileCodeBox}"
 INSTALL_DIR="${INSTALL_DIR:-/opt/filecodebox}"
 SERVICE_NAME="${SERVICE_NAME:-filecodebox}"
 SERVICE_FILE="/etc/systemd/system/${SERVICE_NAME}.service"
+RUN_AS_USER="${RUN_AS_USER:-filecodebox}"
 TAG="${TAG:-}"
 ACTION="${1:-install}"
 
@@ -65,6 +66,12 @@ fi
 if [ -z "${ACCESS_LOG+x}" ]; then
   EXISTING_ACCESS_LOG="$(read_existing_env ACCESS_LOG)"
   ACCESS_LOG="${EXISTING_ACCESS_LOG:-false}"
+fi
+
+# 保留用户在已有 systemd unit 中手动添加的其他 Environment= 行
+EXTRA_ENV_LINES=""
+if [ -f "$SERVICE_FILE" ]; then
+  EXTRA_ENV_LINES="$(grep '^Environment=' "$SERVICE_FILE" | grep -vE '^Environment="(APP_ENV|LOG_LEVEL|ACCESS_LOG|MALLOC_TRIM_THRESHOLD_|HOST|PORT|FORWARDED_ALLOW_IPS)=' || true)"
 fi
 
 install_sys_deps() {
@@ -144,19 +151,37 @@ fi
 "$INSTALL_DIR/.venv/bin/pip" install --no-cache-dir --upgrade pip -q
 "$INSTALL_DIR/.venv/bin/pip" install --no-cache-dir -r "$INSTALL_DIR/requirements.txt"
 
+ensure_service_user() {
+  if [ "$RUN_AS_USER" = "root" ]; then
+    warn "以 root 身份运行服务（不推荐），如需低权限运行请勿覆盖 RUN_AS_USER"
+    return 0
+  fi
+  if ! id -u "$RUN_AS_USER" >/dev/null 2>&1; then
+    info "创建低权限系统用户 ${RUN_AS_USER}..."
+    NOLOGIN_BIN="$(command -v nologin || echo /usr/sbin/nologin)"
+    useradd --system --no-create-home --shell "$NOLOGIN_BIN" "$RUN_AS_USER"
+  fi
+  chown -R "${RUN_AS_USER}:${RUN_AS_USER}" "$INSTALL_DIR"
+}
+
 ACCESS_LOG_ARG="--no-access-log"
-if [ "$ACCESS_LOG" = "true" ]; then
+ACCESS_LOG_LOWER="$(printf '%s' "$ACCESS_LOG" | tr '[:upper:]' '[:lower:]')"
+if [[ "$ACCESS_LOG_LOWER" =~ ^(1|true|yes|on)$ ]]; then
   ACCESS_LOG_ARG="--access-log"
 fi
 
+ensure_service_user
+
 info "正在写入 systemd 服务 ${SERVICE_FILE}..."
-cat > "$SERVICE_FILE" <<EOF
+{
+  cat <<EOF
 [Unit]
 Description=FileCodeBox (No-Docker Service)
 After=network.target
 
 [Service]
 Type=simple
+User=${RUN_AS_USER}
 WorkingDirectory=${INSTALL_DIR}
 Environment="APP_ENV=production"
 Environment="LOG_LEVEL=${LOG_LEVEL}"
@@ -165,6 +190,11 @@ Environment="MALLOC_TRIM_THRESHOLD_=65536"
 Environment="HOST=${HOST}"
 Environment="PORT=${PORT}"
 Environment="FORWARDED_ALLOW_IPS=${FORWARDED_ALLOW_IPS}"
+EOF
+  if [ -n "$EXTRA_ENV_LINES" ]; then
+    printf '%s\n' "$EXTRA_ENV_LINES"
+  fi
+  cat <<EOF
 ExecStart=${INSTALL_DIR}/.venv/bin/uvicorn main:app --host ${HOST} --port ${PORT} --workers 1 --log-level ${LOG_LEVEL} ${ACCESS_LOG_ARG} --timeout-keep-alive 5 --proxy-headers --forwarded-allow-ips "${FORWARDED_ALLOW_IPS}"
 Restart=on-failure
 RestartSec=3
@@ -172,6 +202,7 @@ RestartSec=3
 [Install]
 WantedBy=multi-user.target
 EOF
+} > "$SERVICE_FILE"
 
 systemctl daemon-reload
 systemctl enable "$SERVICE_NAME" >/dev/null

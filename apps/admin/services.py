@@ -477,33 +477,38 @@ class FileService:
         sort_by = self._normalize_sort_by(sort_by)
         reverse = sort_order.strip().lower() != "asc"
 
-        lightweight = not keyword
-        if lightweight:
-            text_ids = set(
-                await FileCodes.filter(text__isnull=False).values_list("id", flat=True)
+        text_ids = set(
+            await FileCodes.filter(text__isnull=False).values_list("id", flat=True)
+        )
+        matched_text_ids = (
+            set(
+                await FileCodes.filter(text__icontains=keyword).values_list(
+                    "id", flat=True
+                )
             )
-            rows = await FileCodes.all().values(
-                "id",
-                "code",
-                "prefix",
-                "suffix",
-                "uuid_file_name",
-                "file_path",
-                "size",
-                "expired_at",
-                "expired_count",
-                "used_count",
-                "created_at",
-                "file_hash",
-                "is_chunked",
-                "upload_id",
-            )
-            all_files = [
-                FileCodes(**row, text=("" if row["id"] in text_ids else None))
-                for row in rows
-            ]
-        else:
-            all_files = await FileCodes.all()
+            if keyword
+            else set()
+        )
+        rows = await FileCodes.all().values(
+            "id",
+            "code",
+            "prefix",
+            "suffix",
+            "uuid_file_name",
+            "file_path",
+            "size",
+            "expired_at",
+            "expired_count",
+            "used_count",
+            "created_at",
+            "file_hash",
+            "is_chunked",
+            "upload_id",
+        )
+        all_files = [
+            FileCodes(**row, text=("" if row["id"] in text_ids else None))
+            for row in rows
+        ]
         now = await get_now()
         enriched_files = []
         summary = {
@@ -532,7 +537,9 @@ class FileService:
                 summary["chunked_count"] += 1
             self._accumulate_health_summary(summary, item)
 
-            if not self._match_admin_file(item, keyword, status, file_type, health):
+            if not self._match_admin_file(
+                item, keyword, status, file_type, health, matched_text_ids=matched_text_ids
+            ):
                 continue
             enriched_files.append(item)
 
@@ -542,7 +549,7 @@ class FileService:
         )
         offset = (page - 1) * size
         page_items = enriched_files[offset : offset + size]
-        if lightweight and page_items:
+        if page_items:
             page_text_ids = [item["id"] for item in page_items if item["is_text"]]
             if page_text_ids:
                 text_rows = await FileCodes.filter(id__in=page_text_ids).values("id", "text")
@@ -1382,6 +1389,7 @@ class FileService:
         status: str,
         file_type: str,
         health: str,
+        matched_text_ids: Optional[set[int]] = None,
     ) -> bool:
         if status == "active" and item["is_expired"]:
             return False
@@ -1396,6 +1404,9 @@ class FileService:
         if not self._match_admin_file_health(item, health):
             return False
         if not keyword:
+            return True
+
+        if matched_text_ids and item.get("id") in matched_text_ids:
             return True
 
         search_values = [

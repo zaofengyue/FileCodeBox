@@ -18,7 +18,8 @@ BIND_PORT="${PORT:-12345}"
 DEFAULT_TRUSTED_PROXIES="127.0.0.0/8,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,::1/128,fc00::/7,fe80::/10"
 
 ACCESS_LOG_ARG="--no-access-log"
-if [ "$ACCESS_LOG" = "true" ] || [ "$APP_ENV" != "production" ]; then
+ACCESS_LOG_LOWER="$(printf '%s' "$ACCESS_LOG" | tr '[:upper:]' '[:lower:]')"
+if [ "$APP_ENV" != "production" ] || [[ "$ACCESS_LOG_LOWER" =~ ^(1|true|yes|on)$ ]]; then
   ACCESS_LOG_ARG="--access-log"
 fi
 

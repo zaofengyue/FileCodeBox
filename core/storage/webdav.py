@@ -60,14 +60,33 @@ class WebDAVFileStorage(FileStorageInterface):
         return f"{self.base_url}{encoded_path}"
 
     def _resolve_href_url(self, href: str) -> str:
-        """Resolve a WebDAV <href> without duplicating base_url prefix or double-quoting."""
-        parsed = urlsplit(href.strip())
-        if parsed.scheme and parsed.netloc:
-            return href.strip()
+        """Resolve a WebDAV <href> strictly within self.base_url's origin."""
+        raw_href = href.strip()
+        parsed = urlsplit(raw_href)
         base_parsed = urlsplit(self.base_url)
+        if parsed.scheme or parsed.netloc:
+            if (
+                parsed.scheme.lower() != base_parsed.scheme.lower()
+                or parsed.netloc.lower() != base_parsed.netloc.lower()
+            ):
+                raise StorageError(
+                    status_code=502,
+                    detail="WebDAV 返回了非同源路径，已拒绝发送请求",
+                )
+            return f"{base_parsed.scheme}://{base_parsed.netloc}{parsed.path}"
         if parsed.path.startswith("/"):
             return f"{base_parsed.scheme}://{base_parsed.netloc}{parsed.path}"
-        return urljoin(self.base_url, href.strip())
+        resolved = urljoin(self.base_url, raw_href)
+        resolved_parsed = urlsplit(resolved)
+        if (
+            resolved_parsed.scheme.lower() != base_parsed.scheme.lower()
+            or resolved_parsed.netloc.lower() != base_parsed.netloc.lower()
+        ):
+            raise StorageError(
+                status_code=502,
+                detail="WebDAV 返回了非同源路径，已拒绝发送请求",
+            )
+        return resolved
 
     def _protected_dirs(self) -> set[str]:
         protected = {"", ".", "share", "share/data"}
@@ -372,18 +391,26 @@ class WebDAVFileStorage(FileStorageInterface):
         return save_path, file_sha256.hexdigest()
 
     async def clean_chunks(self, upload_id: str, save_path: str):
-        """清理 WebDAV 上的临时分片文件"""
+        """清理 WebDAV 上的临时分片文件与空 chunks 目录（失败向上抛出供上层重试）。"""
         norm_save = self._normalize_rel_path(save_path)
-        chunk_dir = (PurePosixPath(norm_save).parent / "chunks" / upload_id).as_posix()
+        chunks_parent = (PurePosixPath(norm_save).parent / "chunks").as_posix()
+        chunk_dir = f"{chunks_parent}/{upload_id}"
         chunk_dir_url = self._build_url(chunk_dir)
-        async with aiohttp.ClientSession(headers=self.auth_headers) as session:
-            try:
+        try:
+            async with aiohttp.ClientSession(headers=self.auth_headers) as session:
                 async with session.request(
                     "PROPFIND", chunk_dir_url, headers={"Depth": "1"}
                 ) as resp:
-                    if resp.status == 207:
+                    if resp.status == 404:
+                        logger.info(f"分片目录不存在: {chunk_dir_url}")
+                    elif resp.status == 207:
                         xml_data = await resp.text()
-                        responses = self._parse_dav_responses(xml_data) or []
+                        responses = self._parse_dav_responses(xml_data)
+                        if responses is None:
+                            raise StorageError(
+                                status_code=502,
+                                detail="解析 WebDAV 分片列表响应失败",
+                            )
                         for item in responses:
                             href_el = item.find(f"{_DAV_NS}href")
                             if href_el is None or not href_el.text:
@@ -394,15 +421,36 @@ class WebDAVFileStorage(FileStorageInterface):
                             file_url = self._resolve_href_url(href_text)
                             async with session.delete(file_url) as delete_resp:
                                 if delete_resp.status not in (200, 204, 404):
-                                    logger.warning(f"删除分片文件失败: {href_text}")
+                                    raise StorageError(
+                                        status_code=delete_resp.status,
+                                        detail=f"删除分片文件失败: {href_text}",
+                                    )
 
                         async with session.delete(chunk_dir_url) as delete_resp:
                             if delete_resp.status not in (200, 204, 404):
-                                logger.warning(f"删除分片目录失败: {chunk_dir_url}")
+                                raise StorageError(
+                                    status_code=delete_resp.status,
+                                    detail=f"删除分片目录失败: {chunk_dir_url}",
+                                )
                     else:
-                        logger.info(f"分片目录不存在: {chunk_dir_url}")
-            except Exception as e:
-                logger.warning(f"清理 WebDAV 分片时出错: {e}")
+                        content = await resp.text()
+                        raise StorageError(
+                            status_code=resp.status,
+                            detail=f"查询分片目录失败: {content[:200]}",
+                        )
+
+                # 尽力清理已变空的 chunks/ 父目录，避免阻断后续过期时的上层空目录回收
+                if chunks_parent not in self._protected_dirs():
+                    try:
+                        if await self._is_dir_empty(chunks_parent, session=session):
+                            async with session.delete(self._build_url(chunks_parent)):
+                                pass
+                    except Exception:
+                        pass
+        except aiohttp.ClientError as e:
+            raise StorageError(
+                status_code=503, detail=f"WebDAV连接异常: {str(e)}"
+            ) from e
 
     async def file_exists(self, save_path: str) -> bool:
         """检查文件是否存在于 WebDAV"""

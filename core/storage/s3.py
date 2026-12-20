@@ -347,24 +347,57 @@ class S3FileStorage(FileStorageInterface):
             logger.warning(f"S3文件确认失败 key={save_path}: {last_error}")
             return False
 
+    async def _head_object_content_length(self, s3, save_path: str) -> Optional[int]:
+        head_response = await s3.head_object(Bucket=self.bucket_name, Key=save_path)
+        if "ContentLength" in head_response and head_response["ContentLength"] is not None:
+            return int(head_response["ContentLength"])
+        http_headers = head_response.get("ResponseMetadata", {}).get("HTTPHeaders", {})
+        for k, v in http_headers.items():
+            if k.lower() == "content-length":
+                return int(v)
+        return None
+
     async def get_file_size(self, save_path: str) -> Optional[int]:
         """通过 head_object 读取 S3/R2 对象的真实字节大小。"""
         async with self._client() as s3:
             try:
-                head_response = await s3.head_object(
-                    Bucket=self.bucket_name, Key=save_path
-                )
-                if "ContentLength" in head_response:
-                    return int(head_response["ContentLength"])
-                http_headers = head_response.get("ResponseMetadata", {}).get(
-                    "HTTPHeaders", {}
-                )
-                if "content-length" in {k.lower(): v for k, v in http_headers.items()}:
-                    for k, v in http_headers.items():
-                        if k.lower() == "content-length":
-                            return int(v)
+                return await self._head_object_content_length(s3, save_path)
             except Exception as e:
                 logger.warning(f"S3读取文件大小失败 key={save_path}: {e}")
         return None
+
+    async def verify_uploaded_file(self, save_path: str) -> tuple[bool, Optional[int]]:
+        """单次 head_object（含重试）同时确认存在性与真实大小，异常时 fail-closed 抛 503。"""
+        async with self._client() as s3:
+            last_error: Optional[Exception] = None
+            for attempt in range(3):
+                try:
+                    size = await self._head_object_content_length(s3, save_path)
+                    if size is None:
+                        raise StorageError(
+                            status_code=503,
+                            detail="无法获取直传文件大小，请稍后重试",
+                        )
+                    return True, size
+                except ClientError as e:
+                    error_code = str(e.response.get("Error", {}).get("Code", ""))
+                    if error_code in {"404", "NoSuchKey", "NotFound"}:
+                        if attempt == 2:
+                            return False, None
+                        last_error = e
+                    else:
+                        last_error = e
+                except StorageError:
+                    raise
+                except Exception as e:
+                    last_error = e
+                if attempt < 2:
+                    await asyncio.sleep(0.2 * (attempt + 1))
+
+            logger.warning(f"S3直传校验失败 key={save_path}: {last_error}")
+            raise StorageError(
+                status_code=503,
+                detail="无法校验直传文件大小，请稍后重试",
+            )
 
 

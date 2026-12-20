@@ -291,6 +291,10 @@ async def parse_complete_upload(request: Request) -> CompleteUploadModel:
     return await parse_body_model(request, CompleteUploadModel)
 
 
+MAX_TOTAL_CHUNKS = 10_000
+CHUNK_READ_STREAM_SIZE = 64 * 1024
+
+
 @chunk_api.post("/upload/init/", dependencies=[Depends(share_required_login)])
 async def init_chunk_upload(
     data: InitChunkUploadModel = Depends(parse_init_chunk_upload),
@@ -307,6 +311,11 @@ async def init_chunk_upload(
             status_code=403, detail=f"文件大小超过限制，最大为 {max_size_mb:.2f} MB"
         )
     total_chunks = (data.file_size + data.chunk_size - 1) // data.chunk_size
+    if total_chunks > MAX_TOTAL_CHUNKS:
+        raise HTTPException(
+            status_code=400,
+            detail=f"分片数量过多（最多 {MAX_TOTAL_CHUNKS} 片），请增大分片大小",
+        )
 
     # 断点续传：检查是否存在相同文件的未完成上传会话
     existing_session = await UploadChunk.filter(
@@ -415,13 +424,7 @@ async def upload_chunk(
             detail={"chunk_hash": existing_chunk.chunk_hash, "skipped": True}
         )
 
-    # 读取分片数据并计算哈希
-    chunk_data = await chunk.read()
-    if chunk_index == 0:
-        validate_header_bytes(chunk_info.file_name, None, chunk_data[:64])
-    chunk_size = len(chunk_data)
-
-    # 校验分片大小不超过声明上限（尾片按剩余字节精确约束，确保总上传量 <= file_size <= upload_size）
+    # 先计算当前分片允许的精确上限，再流式读取（防止超大请求体一次性撑爆小内存）
     if chunk_info.file_size > settings.upload_size:
         max_size_mb = settings.upload_size / (1024 * 1024)
         raise HTTPException(
@@ -433,13 +436,31 @@ async def upload_chunk(
         max_allowed_chunk_size = max(
             0, chunk_info.file_size - (chunk_info.total_chunks - 1) * chunk_info.chunk_size
         )
-    if chunk_size > max_allowed_chunk_size:
-        raise HTTPException(
-            status.HTTP_400_BAD_REQUEST,
-            detail=f"分片大小超过声明值: 最大 {max_allowed_chunk_size}, 实际 {chunk_size}",
-        )
 
-    chunk_hash = hashlib.sha256(chunk_data).hexdigest()
+    hasher = hashlib.sha256()
+    buffer = bytearray()
+    total_read = 0
+    while True:
+        remaining = max_allowed_chunk_size - total_read
+        to_read = min(CHUNK_READ_STREAM_SIZE, remaining + 1)
+        part = await chunk.read(to_read)
+        if not part:
+            break
+        total_read += len(part)
+        if total_read > max_allowed_chunk_size:
+            raise HTTPException(
+                status.HTTP_400_BAD_REQUEST,
+                detail=f"分片大小超过声明值: 最大 {max_allowed_chunk_size}",
+            )
+        buffer.extend(part)
+        hasher.update(part)
+
+    chunk_data = bytes(buffer)
+    del buffer
+    if chunk_index == 0:
+        validate_header_bytes(chunk_info.file_name, None, chunk_data[:64])
+
+    chunk_hash = hasher.hexdigest()
 
     save_path = chunk_info.save_path
 

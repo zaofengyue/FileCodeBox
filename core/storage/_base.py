@@ -184,6 +184,13 @@ class FileStorageInterface:
         """
         return None
 
+    async def verify_uploaded_file(self, save_path: str) -> tuple[bool, Optional[int]]:
+        """
+        校验直传文件是否存在并尽可能返回真实字节大小。
+        返回 (exists, size_bytes_or_none)。
+        """
+        return (await self.file_exists(save_path), None)
+
     async def clean_chunks(self, upload_id: str, save_path: str):
         """
         清理临时分片文件

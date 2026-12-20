@@ -7,7 +7,7 @@ class SelectFileModel(BaseModel):
 
 class InitChunkUploadModel(BaseModel):
     file_name: str
-    chunk_size: int = Field(default=5 * 1024 * 1024, gt=0, le=100 * 1024 * 1024)
+    chunk_size: int = Field(default=5 * 1024 * 1024, ge=64 * 1024, le=100 * 1024 * 1024)
     file_size: int = Field(gt=0)
     file_hash: str
 

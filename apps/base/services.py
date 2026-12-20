@@ -384,10 +384,10 @@ class FileUploadService:
             raise
 
         storage = FileUploadService._storage()
-        if not await storage.file_exists(session.save_path):
+        exists, actual_size = await storage.verify_uploaded_file(session.save_path)
+        if not exists:
             raise HTTPException(404, "文件未上传或上传失败")
 
-        actual_size = await storage.get_file_size(session.save_path)
         if actual_size is not None:
             if actual_size > settings.upload_size or abs(actual_size - session.file_size) > 1024:
                 await rollback_saved_file(

@@ -100,6 +100,7 @@ docker run -d --restart unless-stopped \
   - WebDAV URL：`https://webdav.pcloud.com`（欧洲区为 `https://ewebdav.pcloud.com`）
   - **WebDAV 根目录（`webdav_root_path`）**：默认 `filebox_storage`（v2.9.5 起正式生效；若从旧版升级，请先把网盘根目录下原有的 `share` 文件夹移入 `filebox_storage/`，或将此项留空）。
   - 填写 pCloud 账号密码即可；建议开启分片上传（v2.9.4 起默认开启）以避开虚拟主机单次大请求中断。
+  - **注意**：`webdav_proxy` 开关对 WebDAV 无效（为避免暴露网盘认证凭据，WebDAV 始终经服务器代理下载）。
 - **其他网盘**：可配合 AList / OpenList 挂载阿里云盘、夸克、百度网盘等，通过 WebDAV 接入。
 - **可选后端说明**：默认依赖不包含 OneDrive / OpenDAL 所需包；如需使用请自行安装 `msal` + `Office365-REST-Python-Client` 或 `opendal`。
 
